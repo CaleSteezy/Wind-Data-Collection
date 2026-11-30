@@ -1,61 +1,41 @@
 import pandas as pd
-import requests 
-import sqlite3
-from math import pi
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.metrics import r2_score, mean_squared_error, mean_absolute_error 
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.naive_bayes import GaussianNB
-from sklearn import svm
 from sklearn.svm import SVR
-from sklearn.datasets import make_classification
 from sklearn.preprocessing import StandardScaler
 import matplotlib.pyplot as plt
 import numpy as np
+import time
+
+start_time = time.perf_counter()
 
 url = "https://www.glerl.noaa.gov/metdata/chi/archive/chi2025.04t.txt"
-response = requests.get(url)
-data = response.json()
-city_data = pd.DataFrame(data)
+cols = ['ID', 'Year', 'DOY', 'UTC', 'AirTemp', 'WindSpd', 'WindGst', 'WindDir', 'RelHum']
+city_data = pd.read_csv(url, sep=r'\s+', skiprows=2, names=cols)
 city_data.to_csv("city_data.csv", index=False)
 cd_read = pd.read_csv("city_data.csv")
-column_names = list(cd_read.columns)
 
-print(column_names)
+#city_data['air_temperature'] = city_data['AirTemp'].astype('float64')
+#city_data['wind_direction'] = city_data['WindDir'].astype('float64')
+#city_data['wind_speed'] = city_data['WinSpd'].astype('float64')
+#city_data['maximum_wind_speed'] = city_data['WindGst'].astype('float64')
+#city_data['humidity'] = city_data['RelHum'].astype('float64')
 
-city_data["wind_direction"] = pd.to_numeric(city_data["wind_direction"])
-city_data['air_temperature'] = city_data['air_temperature'].astype('float64')
-city_data['wind_direction'] = city_data['wind_direction'].astype('float64')
-city_data['wind_speed'] = city_data['wind_speed'].astype('float64')
-city_data['maximum_wind_speed'] = city_data['maximum_wind_speed'].astype('float64')
-city_data['barometric_pressure'] = city_data['barometric_pressure'].astype('float64')
+wind_features = ['WindSpd', 'WindGst']
+rad = np.deg2rad(city_data['WindDir'])
+city_data['dir_sin'] = np.sin(rad)
+city_data['dir_cos'] = np.cos(rad)
+city_data['hour'] = city_data['UTC'] // 100
 
-con = sqlite3.connect(":memory:")
-cd_read.to_sql("city_of_chicago", con, index=False, if_exists="replace")
+x = city_data[['AirTemp', 'RelHum', 'dir_sin', 'dir_cos', 'hour', 'DOY']]
+y = city_data['WindSpd']
 
-#for sqlite, using the three quote notation allows the string to be written across multiple lines, for better readability 
-# you can leave them as one line with nothing inbetween, functions in all caps
-query = """
-SELECT station_name, air_temperature, wind_direction, wind_speed, maximum_wind_speed, barometric_pressure
-FROM city_of_chicago"""
-print(pd.read_sql_query(query, con)) 
-
-                                    
-wind_angle = """
-SELECT wind_direction,
-    wind_direction * 0.01745329251 AS wind_direction_rad
-FROM city_of_chicago
-LIMIT 10
-"""
-
-print(pd.read_sql_query(wind_angle, con))
-
-y = city_data.wind_speed #This is my target 
-wind_features = ['wind_direction', 'air_temperature', 'barometric_pressure', 'humidity', 'rain_intensity', 'interval_rain', 'total_rain', 'precipitation_type', 'solar_radiation'] 
-wind_features2 = ['wind_speed', 'maximum_wind_speed']
-x = city_data[wind_features]
+rows = len(city_data)
+print(rows)
 
 city_model = DecisionTreeRegressor(random_state=1)
 city_model.fit(x,y)
@@ -70,19 +50,19 @@ city_model = DecisionTreeRegressor(max_leaf_nodes= 48)
 city_model.fit(train_x, train_y)
 val_predictions = city_model.predict(val_x)
 mean_absolute_error(val_y, val_predictions)
-print(mean_absolute_error(val_y, val_predictions)) #off by 0.4016 m/s
+print(mean_absolute_error(val_y, val_predictions)) 
 
 city2_model = RandomForestRegressor(random_state=1)
 city2_model.fit(train_x, train_y)
 preds2 = city2_model.predict(val_x)
-print(mean_absolute_error(val_y, preds2)) #Off by 0.3749 m/s
+print(mean_absolute_error(val_y, preds2)) 
 
-y_binned = pd.cut(city_data.wind_speed, bins=3, labels=["low", "medium", "high"])
+y_binned = pd.cut(city_data.WindSpd, bins=3, labels=["low", "medium", "high"])
 train_x, val_x, train_y, val_y = train_test_split(x, y_binned, random_state=0)
 city3_model = GaussianNB()
 city3_model.fit(train_x, train_y)
 preds3 = city3_model.predict(val_x)
-print(accuracy_score(val_y, preds3)) #This has 77.6% accuracy 
+print(accuracy_score(val_y, preds3))  
 
 #def get_mae(max_leaf_nodes, train_x, val_x, train_y, val_y):
     # preds_val = city_model2.predict(val_x)
@@ -92,16 +72,11 @@ print(accuracy_score(val_y, preds3)) #This has 77.6% accuracy
 #for max_leaf_nodes in [43, 44, 45, 46, 47, 48, 49, 53, 55, 57]:
     ##print(f"Max leaf nodes: {max_leaf_nodes} \t\t Mean Absolute Error: {my_mae:.8f}")
 
-X = city_data.drop(columns=wind_features2 + ['battery_life'] + ['heading'])
-X = X.apply(pd.to_numeric, errors='coerce')
-X = (X.dropna(axis=1, how='all'))
-print("after dropna:", X.shape)
-print(list(X.columns))
-print(X.notna().mean())
-Y = city_data['wind_speed'].values
+split = int(len(city_data) * 0.8) #data is in 2-minute blocks
+X_train, X_test = x.iloc[:split], x.iloc[split:]
+Y_train, Y_test = y.iloc[:split], y.iloc[split:]
+
 scaler = StandardScaler()
-X_train, X_test, Y_train, Y_test = train_test_split(X, Y, test_size=0.2, random_state=42)
-X = scaler.fit_transform(X)
 X_train = scaler.fit_transform(X_train)
 X_test = scaler.transform(X_test)
 
@@ -150,3 +125,6 @@ print("Mean Absolute Error:", mean_absolute_error(Y_test, y_pred_sigmoid))
         #'regressor__svr__epsilon': [0.01, 0.1, 0.5]}
 #search = GridSearchCV(model, grid, cv=3, scoring='r2').fit(X_train, Y_train)
 #print(search.best_params_, search.best_score_)
+
+end_time = time.perf_counter()
+print(f"Runtime: {end_time - start_time:.6f} seconds")
