@@ -1,0 +1,152 @@
+import pandas as pd
+import requests 
+import sqlite3
+from math import pi
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.metrics import r2_score, mean_squared_error, mean_absolute_error 
+from sklearn.metrics import accuracy_score
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.naive_bayes import GaussianNB
+from sklearn import svm
+from sklearn.svm import SVR
+from sklearn.datasets import make_classification
+from sklearn.preprocessing import StandardScaler
+import matplotlib.pyplot as plt
+import numpy as np
+
+url = "https://www.glerl.noaa.gov/metdata/chi/archive/chi2025.04t.txt"
+response = requests.get(url)
+data = response.json()
+city_data = pd.DataFrame(data)
+city_data.to_csv("city_data.csv", index=False)
+cd_read = pd.read_csv("city_data.csv")
+column_names = list(cd_read.columns)
+
+print(column_names)
+
+city_data["wind_direction"] = pd.to_numeric(city_data["wind_direction"])
+city_data['air_temperature'] = city_data['air_temperature'].astype('float64')
+city_data['wind_direction'] = city_data['wind_direction'].astype('float64')
+city_data['wind_speed'] = city_data['wind_speed'].astype('float64')
+city_data['maximum_wind_speed'] = city_data['maximum_wind_speed'].astype('float64')
+city_data['barometric_pressure'] = city_data['barometric_pressure'].astype('float64')
+
+con = sqlite3.connect(":memory:")
+cd_read.to_sql("city_of_chicago", con, index=False, if_exists="replace")
+
+#for sqlite, using the three quote notation allows the string to be written across multiple lines, for better readability 
+# you can leave them as one line with nothing inbetween, functions in all caps
+query = """
+SELECT station_name, air_temperature, wind_direction, wind_speed, maximum_wind_speed, barometric_pressure
+FROM city_of_chicago"""
+print(pd.read_sql_query(query, con)) 
+
+                                    
+wind_angle = """
+SELECT wind_direction,
+    wind_direction * 0.01745329251 AS wind_direction_rad
+FROM city_of_chicago
+LIMIT 10
+"""
+
+print(pd.read_sql_query(wind_angle, con))
+
+y = city_data.wind_speed #This is my target 
+wind_features = ['wind_direction', 'air_temperature', 'barometric_pressure', 'humidity', 'rain_intensity', 'interval_rain', 'total_rain', 'precipitation_type', 'solar_radiation'] 
+wind_features2 = ['wind_speed', 'maximum_wind_speed']
+x = city_data[wind_features]
+
+city_model = DecisionTreeRegressor(random_state=1)
+city_model.fit(x,y)
+
+print("For the first points of data:")
+print(x.head())
+print("The predictions are")
+print(city_model.predict(x.head()))
+
+train_x, val_x, train_y, val_y = train_test_split(x, y, random_state = 0)
+city_model = DecisionTreeRegressor(max_leaf_nodes= 48)
+city_model.fit(train_x, train_y)
+val_predictions = city_model.predict(val_x)
+mean_absolute_error(val_y, val_predictions)
+print(mean_absolute_error(val_y, val_predictions)) #off by 0.4016 m/s
+
+city2_model = RandomForestRegressor(random_state=1)
+city2_model.fit(train_x, train_y)
+preds2 = city2_model.predict(val_x)
+print(mean_absolute_error(val_y, preds2)) #Off by 0.3749 m/s
+
+y_binned = pd.cut(city_data.wind_speed, bins=3, labels=["low", "medium", "high"])
+train_x, val_x, train_y, val_y = train_test_split(x, y_binned, random_state=0)
+city3_model = GaussianNB()
+city3_model.fit(train_x, train_y)
+preds3 = city3_model.predict(val_x)
+print(accuracy_score(val_y, preds3)) #This has 77.6% accuracy 
+
+#def get_mae(max_leaf_nodes, train_x, val_x, train_y, val_y):
+    # preds_val = city_model2.predict(val_x)
+    #mae = mean_absolute_error(val_y, preds_val)
+    #return(mae)
+
+#for max_leaf_nodes in [43, 44, 45, 46, 47, 48, 49, 53, 55, 57]:
+    ##print(f"Max leaf nodes: {max_leaf_nodes} \t\t Mean Absolute Error: {my_mae:.8f}")
+
+X = city_data.drop(columns=wind_features2 + ['battery_life'] + ['heading'])
+X = X.apply(pd.to_numeric, errors='coerce')
+X = (X.dropna(axis=1, how='all'))
+print("after dropna:", X.shape)
+print(list(X.columns))
+print(X.notna().mean())
+Y = city_data['wind_speed'].values
+scaler = StandardScaler()
+X_train, X_test, Y_train, Y_test = train_test_split(X, Y, test_size=0.2, random_state=42)
+X = scaler.fit_transform(X)
+X_train = scaler.fit_transform(X_train)
+X_test = scaler.transform(X_test)
+
+svm_linear_model = SVR(kernel='linear', C=1.0)
+svm_linear_model.fit(X_train, Y_train)
+y_pred_linear = svm_linear_model.predict(X_test)
+print("R2 Score:", r2_score(Y_test, y_pred_linear))
+print("Mean Squared Error:", mean_squared_error(Y_test, y_pred_linear) ** 0.5)
+print("Mean Absolute Error:", mean_absolute_error(Y_test, y_pred_linear))
+
+svm_rbf_model = SVR(kernel='rbf', C=1.0)
+svm_rbf_model.fit(X_train, Y_train)
+y_pred_rbf = svm_rbf_model.predict(X_test)
+print("R2 Score:", r2_score(Y_test, y_pred_rbf))
+print("Mean Squared Error:", mean_squared_error(Y_test, y_pred_rbf) ** 0.5)
+print("Mean Absolute Error:", mean_absolute_error(Y_test, y_pred_rbf))
+
+svm_poly_model = SVR(kernel='poly', degree=3, C=1.0)
+svm_poly_model.fit(X_train, Y_train)
+y_pred_poly = svm_poly_model.predict(X_test)
+print("R2 Score:", r2_score(Y_test, y_pred_poly))
+print("Mean Squared Error:", mean_squared_error(Y_test, y_pred_poly) ** 0.5)
+print("Mean Absolute Error:", mean_absolute_error(Y_test, y_pred_poly))
+
+svm_sigmoid_model = SVR(kernel='sigmoid', C=1.0)
+svm_sigmoid_model.fit(X_train, Y_train)
+y_pred_sigmoid = svm_sigmoid_model.predict(X_test)
+print("R2 Score:", r2_score(Y_test, y_pred_sigmoid))
+print("Mean Squared Error:", mean_squared_error(Y_test, y_pred_sigmoid) ** 0.5)
+print("Mean Absolute Error:", mean_absolute_error(Y_test, y_pred_sigmoid))
+
+# To Read Errors of SVM:
+## R^2 is fraction of variance, closer to 1 is better, negative means model is worse than mean
+## Mean Squared Error is average squared difference between predicted and actual values, lower is better, penalizes larger errors more
+## Mean Absolute Error is average absolute difference between predicted and actual values, lower is better, and like squared, in same units
+
+#maybe i should add time based features, change to barometric_pressure.diff(), change wind direction to sin and cos instead of raw degrees, and tune with SVR
+
+#from sklearn.model_selection import GridSearchCV
+#from sklearn.pipeline import make_pipeline
+#from sklearn.compose import TransformedTargetRegressor
+#pipe = make_pipeline(StandardScaler(), SVR(kernel='rbf'))
+#model = TransformedTargetRegressor(regressor=pipe, transformer=StandardScaler())
+#grid = {'regressor__svr__C': [1, 10, 100],
+        #'regressor__svr__gamma': ['scale', 0.01, 0.1],
+        #'regressor__svr__epsilon': [0.01, 0.1, 0.5]}
+#search = GridSearchCV(model, grid, cv=3, scoring='r2').fit(X_train, Y_train)
+#print(search.best_params_, search.best_score_)
